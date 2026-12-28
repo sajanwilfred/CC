@@ -25,6 +25,8 @@
 
 <label>Sub-folder inside the app folder Apps/Coin Catalog (leave blank for the top of it)</label>
 <input id="folder" value="">
+<label>Boundary test: an existing folder at the top of your OneDrive to probe (default Apps)</label>
+<input id="probe" value="Apps">
 <button id="btnList">List folder with thumbnails</button>
 <button id="btnTest">Write + read back test file</button>
 <button id="btnBound">Run permission boundary test</button>
@@ -155,7 +157,9 @@ async function boundaryTest(){
   log("--- permission boundary test ---");
   await tryIt("read own app folder (should work)", "/me/drive/special/approot", {}, false);
   await tryIt("list top of OneDrive (should be blocked)", "/me/drive/root/children?$top=1", {}, true);
-  await tryIt("list CoinCatalog folder (should be blocked)", "/me/drive/root:/CoinCatalog:/children?$top=1", {}, true);
+  const pf = enc($("probe").value || "Apps");
+  const pr = await tryIt("list probe folder '" + ($("probe").value || "Apps") + "' (should be blocked)", "/me/drive/root:/" + pf + ":/children?$top=5&$select=name", {}, true);
+  if (pr.ok) { const pj = await pr.json(); log("   probe folder shows " + pj.value.length + " item(s): " + pj.value.map(x => x.name).join(", ")); }
   const w = await tryIt("write a file at the top of OneDrive (should be blocked)", "/me/drive/root:/_boundary_test.txt:/content",
         {method:"PUT", headers:{"Content-Type":"text/plain"}, body:"boundary test"}, true);
   if (w.ok) {
@@ -169,9 +173,10 @@ async function boundaryTest(){
   const aj = a.ok ? await a.json() : null, bj = b.ok ? await b.json() : null;
   log("app folder:  id=" + (aj ? aj.id : "HTTP " + a.status) + "  name=" + (aj ? aj.name : ""));
   log("drive root:  id=" + (bj ? bj.id : "HTTP " + b.status) + "  name=" + (bj ? bj.name : ""));
-  if (aj && bj) log(aj.id === bj.id ? "RESULT: the 'top' IS the app folder (same id) - nothing outside is reachable." : "RESULT: different folders - the 'top' is your real OneDrive root. Access NOT restricted.");
+  if (aj && bj) log(aj.id === bj.id ? "NOTE: the 'top' is the same folder as the app folder." : "NOTE: the root is a different folder from the app folder (root metadata may still be readable; what matters is whether its contents are).");
   const rl = await g("/me/drive/root/children?$top=20&$select=name");
   if (rl.ok) { const names = (await rl.json()).value.map(x => x.name); log("items seen at 'top' (" + names.length + "): " + names.join(", ")); }
+  log("HOW TO READ: restricted if 'top' shows 0 items (or only the app folder), the probe folder is blocked or 404, and the write at the top is blocked or 404. NOT restricted if you see your real files or folders.");
   log("--- end of test ---");
 }
 
@@ -181,7 +186,7 @@ $("btnOut").onclick = () => { sessionStorage.clear(); refreshStatus(); log("Sign
 $("btnList").onclick = () => listFolder().catch(e => log("Error: " + e.message));
 $("btnBound").onclick = () => boundaryTest().catch(e => log("Error: " + e.message));
 $("btnTest").onclick = () => testWriteRead().catch(e => log("Error: " + e.message));
-log("Page version: v4 (app folder only, with boundary test and identity check). Permission requested: " + SCOPES);
+log("Page version: v5 (app folder only, with boundary test and probe). Permission requested: " + SCOPES);
 log("Redirect address this page will use:\n" + REDIRECT);
 handleRedirect().then(refreshStatus).catch(e => log("Error: " + e.message));
 </script>
