@@ -27,6 +27,7 @@
 <input id="folder" value="">
 <button id="btnList">List folder with thumbnails</button>
 <button id="btnTest">Write + read back test file</button>
+<button id="btnBound">Run permission boundary test</button>
 
 <div id="log"></div>
 <div id="grid"></div>
@@ -140,12 +141,38 @@ async function testWriteRead(){
   log(r.ok ? "Read back: " + await r.text() : "Read back failed: " + r.status);
 }
 
+async function boundaryTest(){
+  const out = [];
+  const tryIt = async (label, path, opts, expectBlocked) => {
+    const r = await g(path, opts);
+    const blocked = (r.status === 401 || r.status === 403);
+    let verdict;
+    if (expectBlocked) verdict = blocked ? "PASS (blocked)" : (r.status === 404 ? "INCONCLUSIVE (404 not found)" : "FAIL (allowed, status " + r.status + ")");
+    else verdict = r.ok ? "PASS (allowed)" : "FAIL (status " + r.status + ")";
+    log(verdict + "  -  " + label + "  [HTTP " + r.status + "]");
+    return r;
+  };
+  log("--- permission boundary test ---");
+  await tryIt("read own app folder (should work)", "/me/drive/special/approot", {}, false);
+  await tryIt("list top of OneDrive (should be blocked)", "/me/drive/root/children?$top=1", {}, true);
+  await tryIt("list CoinCatalog folder (should be blocked)", "/me/drive/root:/CoinCatalog:/children?$top=1", {}, true);
+  const w = await tryIt("write a file at the top of OneDrive (should be blocked)", "/me/drive/root:/_boundary_test.txt:/content",
+        {method:"PUT", headers:{"Content-Type":"text/plain"}, body:"boundary test"}, true);
+  if (w.ok) {
+    const meta = await w.json();
+    const d = await g("/me/drive/items/" + meta.id, {method:"DELETE"});
+    log("A test file was created at the top of your OneDrive; delete attempt HTTP " + d.status + ". Check for _boundary_test.txt there.");
+  }
+  log("--- end of test ---");
+}
+
 // ---- wiring ----
 $("btnIn").onclick = signIn;
 $("btnOut").onclick = () => { sessionStorage.clear(); refreshStatus(); log("Signed out of this page."); };
 $("btnList").onclick = () => listFolder().catch(e => log("Error: " + e.message));
+$("btnBound").onclick = () => boundaryTest().catch(e => log("Error: " + e.message));
 $("btnTest").onclick = () => testWriteRead().catch(e => log("Error: " + e.message));
-log("Page version: v2 (app folder only). Permission requested: " + SCOPES);
+log("Page version: v3 (app folder only, with boundary test). Permission requested: " + SCOPES);
 log("Redirect address this page will use:\n" + REDIRECT);
 handleRedirect().then(refreshStatus).catch(e => log("Error: " + e.message));
 </script>
