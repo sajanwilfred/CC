@@ -9,7 +9,196 @@
   h1{font-size:20px} button{font-size:16px;padding:10px 14px;margin:4px 4px 4px 0;border-radius:8px;border:1px solid #888;background:#f4f4f4}
   input{font-size:16px;padding:8px;width:100%;box-sizing:border-box;margin:4px 0 8px}
   #log{white-space:pre-wrap;background:#111;color:#8f8;padding:10px;border-radius:8px;font-size:13px;min-height:60px}
+  #grid{display:grid;grid<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Coin Catalog - OneDrive test</title>
+<style>
+  body{font-family:-apple-system,system-ui,sans-serif;margin:0;padding:16px;max-width:900px;margin:auto;color:#222}
+  h1{font-size:20px} button{font-size:16px;padding:10px 14px;margin:4px 4px 4px 0;border-radius:8px;border:1px solid #888;background:#f4f4f4}
+  input{font-size:16px;padding:8px;width:100%;box-sizing:border-box;margin:4px 0 8px}
+  #log{white-space:pre-wrap;background:#111;color:#8f8;padding:10px;border-radius:8px;font-size:13px;min-height:60px}
   #grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin-top:12px}
+  .card{border:1px solid #ccc;border-radius:8px;padding:6px;font-size:12px;word-break:break-all}
+  .card img{width:100%;height:120px;object-fit:contain;background:#eee;border-radius:4px}
+  .muted{color:#666;font-size:13px}
+</style>
+</head>
+<body>
+<h1>Coin Catalog - OneDrive connection test</h1>
+<p class="muted">Signs in to your personal OneDrive, lists one folder with thumbnails, and can write and read back a small test file. Nothing else is touched.</p>
+
+<div id="status">Not signed in</div>
+<button id="btnIn">Sign in</button>
+<button id="btnOut">Sign out</button>
+
+<label>Sub-folder inside the app folder Apps/Coin Catalog (leave blank for the top of it)</label>
+<input id="folder" value="">
+<button id="btnList">List folder with thumbnails</button>
+<button id="btnTest">Write + read back test file</button>
+<button id="btnBound">Run permission boundary test</button>
+
+<div id="log"></div>
+<div id="grid"></div>
+
+<script>
+"use strict";
+// ---- configuration ----
+const CLIENT_ID = "d631a6c6-7630-4933-a493-3ea35ab51b04"; // app (client) ID: not a secret
+const AUTHORITY = "https://login.microsoftonline.com/consumers";
+const SCOPES = "Files.ReadWrite.AppFolder offline_access"; // app folder only (Apps/Coin Catalog)
+const GRAPH = "https://graph.microsoft.com/v1.0";
+const REDIRECT = location.origin + location.pathname; // must be registered exactly in Entra
+
+const $ = id => document.getElementById(id);
+const log = m => { $("log").textContent += m + "\n"; };
+
+// ---- PKCE helpers ----
+function b64url(buf){
+  let s = ""; new Uint8Array(buf).forEach(b => s += String.fromCharCode(b));
+  return btoa(s).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
+}
+function randomString(n){
+  const a = new Uint8Array(n); crypto.getRandomValues(a); return b64url(a);
+}
+async function challengeFor(verifier){
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
+  return b64url(d);
+}
+
+// ---- sign in (authorization code + PKCE, no secret, no library) ----
+async function signIn(){
+  const verifier = randomString(48);
+  const state = randomString(16);
+  sessionStorage.setItem("pkce_verifier", verifier);
+  sessionStorage.setItem("pkce_state", state);
+  const p = new URLSearchParams({
+    client_id: CLIENT_ID, response_type: "code", redirect_uri: REDIRECT,
+    response_mode: "query", scope: SCOPES, state,
+    code_challenge: await challengeFor(verifier), code_challenge_method: "S256"
+  });
+  location.href = AUTHORITY + "/oauth2/v2.0/authorize?" + p;
+}
+async function handleRedirect(){
+  const q = new URLSearchParams(location.search);
+  if (q.get("error")) { log("Sign-in error: " + q.get("error") + " - " + q.get("error_description")); history.replaceState({}, "", REDIRECT); return; }
+  if (!q.get("code")) return;
+  if (q.get("state") !== sessionStorage.getItem("pkce_state")) { log("Sign-in state mismatch; try again."); return; }
+  const body = new URLSearchParams({
+    client_id: CLIENT_ID, grant_type: "authorization_code", code: q.get("code"),
+    redirect_uri: REDIRECT, code_verifier: sessionStorage.getItem("pkce_verifier"), scope: SCOPES
+  });
+  const r = await fetch(AUTHORITY + "/oauth2/v2.0/token", {method:"POST", headers:{"Content-Type":"application/x-www-form-urlencoded"}, body});
+  const j = await r.json();
+  history.replaceState({}, "", REDIRECT);
+  if (!r.ok) { log("Token error: " + JSON.stringify(j)); return; }
+  sessionStorage.setItem("access_token", j.access_token);
+  sessionStorage.setItem("expires_at", String(Date.now() + (j.expires_in - 60) * 1000));
+  log("Signed in.");
+}
+function token(){
+  const t = sessionStorage.getItem("access_token");
+  if (!t || Date.now() > Number(sessionStorage.getItem("expires_at") || 0)) return null;
+  return t;
+}
+function refreshStatus(){
+  $("status").textContent = token() ? "Signed in (session lasts about an hour, then sign in again)" : "Not signed in";
+}
+
+// ---- Graph helpers ----
+async function g(path, opts = {}){
+  const t = token(); if (!t) throw new Error("Not signed in");
+  const r = await fetch(GRAPH + path, Object.assign({}, opts, {headers: Object.assign({Authorization: "Bearer " + t}, opts.headers || {})}));
+  return r;
+}
+const enc = p => p.split("/").filter(Boolean).map(encodeURIComponent).join("/");
+
+async function listFolder(){
+  $("grid").innerHTML = "";
+  const f = enc($("folder").value);
+  const base = f ? "/me/drive/special/approot:/" + f + ":" : "/me/drive/special/approot";
+  const r = await g(base + "/children?$top=50&$select=id,name,size,file,folder,image");
+  if (!r.ok) { log("List failed: " + r.status + " " + await r.text()); return; }
+  const items = (await r.json()).value;
+  log("Found " + items.length + " item(s) (first 50).");
+  for (const it of items){
+    const c = document.createElement("div"); c.className = "card";
+    const img = document.createElement("img"); c.appendChild(img);
+    const cap = document.createElement("div");
+    cap.textContent = it.name + (it.folder ? " [folder]" : " (" + Math.round((it.size || 0) / 1024) + " KB)");
+    c.appendChild(cap); $("grid").appendChild(c);
+    if (it.file) loadThumb(it, img);
+  }
+}
+async function loadThumb(it, img){
+  try {
+    const r = await g("/me/drive/items/" + it.id + "/thumbnails/0/medium/content");
+    if (r.ok){ img.src = URL.createObjectURL(await r.blob()); return; }
+    log("Thumbnail " + r.status + " for " + it.name);
+  } catch (e) { log("Thumbnail error for " + it.name + ": " + e.message); }
+}
+
+async function testWriteRead(){
+  const sub = enc($("folder").value);
+  const path = (sub ? sub + "/" : "") + "_sync_test.json";
+  const payload = JSON.stringify({written: new Date().toISOString(), note: "coin catalog connection test"});
+  let r = await g("/me/drive/special/approot:/" + path + ":/content", {method:"PUT", headers:{"Content-Type":"application/json"}, body: payload});
+  if (!r.ok) { log("Write failed: " + r.status + " " + await r.text()); return; }
+  const meta = await r.json();
+  log("Wrote _sync_test.json (eTag " + meta.eTag + ")");
+  r = await g("/me/drive/items/" + meta.id + "/content");
+  log(r.ok ? "Read back: " + await r.text() : "Read back failed: " + r.status);
+}
+
+async function boundaryTest(){
+  const out = [];
+  const tryIt = async (label, path, opts, expectBlocked) => {
+    const r = await g(path, opts);
+    const blocked = (r.status === 401 || r.status === 403);
+    let verdict;
+    if (expectBlocked) verdict = blocked ? "PASS (blocked)" : (r.status === 404 ? "INCONCLUSIVE (404 not found)" : "FAIL (allowed, status " + r.status + ")");
+    else verdict = r.ok ? "PASS (allowed)" : "FAIL (status " + r.status + ")";
+    log(verdict + "  -  " + label + "  [HTTP " + r.status + "]");
+    return r;
+  };
+  log("--- permission boundary test ---");
+  await tryIt("read own app folder (should work)", "/me/drive/special/approot", {}, false);
+  await tryIt("list top of OneDrive (should be blocked)", "/me/drive/root/children?$top=1", {}, true);
+  await tryIt("list CoinCatalog folder (should be blocked)", "/me/drive/root:/CoinCatalog:/children?$top=1", {}, true);
+  const w = await tryIt("write a file at the top of OneDrive (should be blocked)", "/me/drive/root:/_boundary_test.txt:/content",
+        {method:"PUT", headers:{"Content-Type":"text/plain"}, body:"boundary test"}, true);
+  if (w.ok) {
+    const meta = await w.json();
+    const d = await g("/me/drive/items/" + meta.id, {method:"DELETE"});
+    log("A test file was created at the top of your OneDrive; delete attempt HTTP " + d.status + ". Check for _boundary_test.txt there.");
+  }
+  // identity check: is the "top of OneDrive" the same folder as the app folder?
+  const a = await g("/me/drive/special/approot?$select=id,name");
+  const b = await g("/me/drive/root?$select=id,name");
+  const aj = a.ok ? await a.json() : null, bj = b.ok ? await b.json() : null;
+  log("app folder:  id=" + (aj ? aj.id : "HTTP " + a.status) + "  name=" + (aj ? aj.name : ""));
+  log("drive root:  id=" + (bj ? bj.id : "HTTP " + b.status) + "  name=" + (bj ? bj.name : ""));
+  if (aj && bj) log(aj.id === bj.id ? "RESULT: the 'top' IS the app folder (same id) - nothing outside is reachable." : "RESULT: different folders - the 'top' is your real OneDrive root. Access NOT restricted.");
+  const rl = await g("/me/drive/root/children?$top=20&$select=name");
+  if (rl.ok) { const names = (await rl.json()).value.map(x => x.name); log("items seen at 'top' (" + names.length + "): " + names.join(", ")); }
+  log("--- end of test ---");
+}
+
+// ---- wiring ----
+$("btnIn").onclick = signIn;
+$("btnOut").onclick = () => { sessionStorage.clear(); refreshStatus(); log("Signed out of this page."); };
+$("btnList").onclick = () => listFolder().catch(e => log("Error: " + e.message));
+$("btnBound").onclick = () => boundaryTest().catch(e => log("Error: " + e.message));
+$("btnTest").onclick = () => testWriteRead().catch(e => log("Error: " + e.message));
+log("Page version: v4 (app folder only, with boundary test and identity check). Permission requested: " + SCOPES);
+log("Redirect address this page will use:\n" + REDIRECT);
+handleRedirect().then(refreshStatus).catch(e => log("Error: " + e.message));
+</script>
+</body>
+</html>
+-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin-top:12px}
   .card{border:1px solid #ccc;border-radius:8px;padding:6px;font-size:12px;word-break:break-all}
   .card img{width:100%;height:120px;object-fit:contain;background:#eee;border-radius:4px}
   .muted{color:#666;font-size:13px}
