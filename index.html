@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -17,15 +16,15 @@
 </style>
 </head>
 <body>
-<h1>Coin Catalog - OneDrive connection 1 test</h1>
+<h1>Coin Catalog - OneDrive connection test</h1>
 <p class="muted">Signs in to your personal OneDrive, lists one folder with thumbnails, and can write and read back a small test file. Nothing else is touched.</p>
 
 <div id="status">Not signed in</div>
 <button id="btnIn">Sign in</button>
 <button id="btnOut">Sign out</button>
 
-<label>OneDrive folder (relative to the top of your OneDrive)</label>
-<input id="folder" value="CoinCatalog">
+<label>Sub-folder inside the app folder Apps/Coin Catalog (leave blank for the top of it)</label>
+<input id="folder" value="">
 <button id="btnList">List folder with thumbnails</button>
 <button id="btnTest">Write + read back test file</button>
 
@@ -37,7 +36,7 @@
 // ---- configuration ----
 const CLIENT_ID = "d631a6c6-7630-4933-a493-3ea35ab51b04"; // app (client) ID: not a secret
 const AUTHORITY = "https://login.microsoftonline.com/consumers";
-const SCOPES = "Files.ReadWrite offline_access";
+const SCOPES = "Files.ReadWrite.AppFolder offline_access"; // app folder only (Apps/Coin Catalog)
 const GRAPH = "https://graph.microsoft.com/v1.0";
 const REDIRECT = location.origin + location.pathname; // must be registered exactly in Entra
 
@@ -107,7 +106,8 @@ const enc = p => p.split("/").filter(Boolean).map(encodeURIComponent).join("/");
 async function listFolder(){
   $("grid").innerHTML = "";
   const f = enc($("folder").value);
-  const r = await g("/me/drive/root:/" + f + ":/children?$top=50&$select=id,name,size,file,folder,image");
+  const base = f ? "/me/drive/special/approot:/" + f + ":" : "/me/drive/special/approot";
+  const r = await g(base + "/children?$top=50&$select=id,name,size,file,folder,image");
   if (!r.ok) { log("List failed: " + r.status + " " + await r.text()); return; }
   const items = (await r.json()).value;
   log("Found " + items.length + " item(s) (first 50).");
@@ -129,9 +129,10 @@ async function loadThumb(it, img){
 }
 
 async function testWriteRead(){
-  const path = enc($("folder").value) + "/_sync_test.json";
+  const sub = enc($("folder").value);
+  const path = (sub ? sub + "/" : "") + "_sync_test.json";
   const payload = JSON.stringify({written: new Date().toISOString(), note: "coin catalog connection test"});
-  let r = await g("/me/drive/root:/" + path + ":/content", {method:"PUT", headers:{"Content-Type":"application/json"}, body: payload});
+  let r = await g("/me/drive/special/approot:/" + path + ":/content", {method:"PUT", headers:{"Content-Type":"application/json"}, body: payload});
   if (!r.ok) { log("Write failed: " + r.status + " " + await r.text()); return; }
   const meta = await r.json();
   log("Wrote _sync_test.json (eTag " + meta.eTag + ")");
@@ -144,6 +145,7 @@ $("btnIn").onclick = signIn;
 $("btnOut").onclick = () => { sessionStorage.clear(); refreshStatus(); log("Signed out of this page."); };
 $("btnList").onclick = () => listFolder().catch(e => log("Error: " + e.message));
 $("btnTest").onclick = () => testWriteRead().catch(e => log("Error: " + e.message));
+log("Page version: v2 (app folder only). Permission requested: " + SCOPES);
 log("Redirect address this page will use:\n" + REDIRECT);
 handleRedirect().then(refreshStatus).catch(e => log("Error: " + e.message));
 </script>
