@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Coin Catalog - OneDrive test</title>
+<meta name="robots" content="noindex,nofollow">
+<title>Travan</title>
 <style>
   body{font-family:-apple-system,system-ui,sans-serif;margin:0;padding:16px;max-width:900px;margin:auto;color:#222}
   h1{font-size:20px} button{font-size:16px;padding:10px 14px;margin:4px 4px 4px 0;border-radius:8px;border:1px solid #888;background:#f4f4f4}
@@ -13,10 +14,23 @@
   .card{border:1px solid #ccc;border-radius:8px;padding:6px;font-size:12px;word-break:break-all}
   .card img{width:100%;height:120px;object-fit:contain;background:#eee;border-radius:4px}
   .muted{color:#666;font-size:13px}
+  #pub{text-align:center;padding:18vh 12px 0}
+  #pub h1{font-size:34px;letter-spacing:.04em;margin:0 0 8px}
+  #pub p{color:#555;font-size:17px;margin:6px 0}
+  #pub .small{margin-top:14vh}
+  #pub .small button{font-size:13px;padding:6px 10px;color:#777;background:none;border:1px solid #ccc}
 </style>
 </head>
 <body>
-<h1>Coin Catalog - OneDrive connection test</h1>
+<div id="pub">
+  <h1>Travan</h1>
+  <p>Under construction</p>
+  <p>A catalogue of southern Kerala coins is being prepared. Please check back later.</p>
+  <p id="pubmsg" class="muted"></p>
+  <div class="small"><button id="pubIn">Owner sign-in</button></div>
+</div>
+<div id="owner" hidden>
+<h1>Coin Catalog - owner area (development)</h1>
 <p class="muted">Signs in to your personal OneDrive, lists one folder with thumbnails, and can write and read back a small test file. Nothing else is touched.</p>
 
 <div id="status">Not signed in</div>
@@ -33,6 +47,7 @@
 
 <div id="log"></div>
 <div id="grid"></div>
+</div>
 
 <script>
 "use strict";
@@ -41,6 +56,7 @@ const CLIENT_ID = "d631a6c6-7630-4933-a493-3ea35ab51b04"; // app (client) ID: no
 const AUTHORITY = "https://login.microsoftonline.com/consumers";
 const SCOPES = "Files.ReadWrite.AppFolder offline_access"; // app folder only (Apps/Coin Catalog)
 const GRAPH = "https://graph.microsoft.com/v1.0";
+const OWNER_HASH = "6765936e71ce52c1151b0c96aa40acf8fbd67f9aac20388c180285475f3d496e"; // SHA-256 of the owner's OneDrive account number; a convenience gate, not the security boundary
 const REDIRECT = location.origin + location.pathname; // must be registered exactly in Entra
 
 const $ = id => document.getElementById(id);
@@ -182,11 +198,12 @@ async function boundaryTest(){
 
 // ---- wiring ----
 $("btnIn").onclick = signIn;
-$("btnOut").onclick = () => { sessionStorage.clear(); refreshStatus(); log("Signed out of this page."); };
+$("pubIn").onclick = signIn;
+$("btnOut").onclick = () => { sessionStorage.removeItem("access_token"); sessionStorage.removeItem("expires_at"); refreshStatus(); gate(); };
 $("btnList").onclick = () => listFolder().catch(e => log("Error: " + e.message));
 $("btnBound").onclick = () => boundaryTest().catch(e => log("Error: " + e.message));
 $("btnTest").onclick = () => testWriteRead().catch(e => log("Error: " + e.message));
-log("Page version: v7 (adds reading a coin ID from the address, for QR codes at travan.co.in). Permission requested: " + SCOPES);
+log("Page version: v8 (public under-construction page; owner area opens only for the owner's account). Permission requested: " + SCOPES);
 // QR scans arrive as travan.co.in/1388 -> 404.html -> /#1388 (4-digit hex ID)
 (function(){
   const m = location.hash.match(/^#([0-9a-fA-F]{4})$/);
@@ -195,7 +212,30 @@ log("Page version: v7 (adds reading a coin ID from the address, for QR codes at 
   if (id) log("Coin ID from address: SK-" + id + " (" + parseInt(id,16) + "). Lookup comes with the full app.");
 })();
 log("Redirect address this page will use:\n" + REDIRECT);
-handleRedirect().then(refreshStatus).catch(e => log("Error: " + e.message));
+
+// ---- owner gate: everyone sees the construction page unless signed in as the owner ----
+async function sha256hex(t){
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(t));
+  return Array.from(new Uint8Array(d)).map(b => b.toString(16).padStart(2,"0")).join("");
+}
+async function gate(){
+  const show = ok => { $("owner").hidden = !ok; $("pub").hidden = ok; };
+  if (!token()) { show(false); return; }
+  try {
+    const r = await g("/me/drive/special/approot?$select=id");
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const acct = String((await r.json()).id).split("!")[0].toLowerCase();
+    const h = await sha256hex(acct);
+    if (h === OWNER_HASH) { show(true); return; }
+    sessionStorage.removeItem("access_token"); sessionStorage.removeItem("expires_at");
+    $("pubmsg").textContent = "This Microsoft account is not the owner. Fingerprint: " + h;
+  } catch (e) {
+    sessionStorage.removeItem("access_token"); sessionStorage.removeItem("expires_at");
+    $("pubmsg").textContent = "Sign-in could not be checked (" + e.message + ").";
+  }
+  show(false);
+}
+handleRedirect().then(gate).then(refreshStatus).catch(e => { log("Error: " + e.message); gate(); });
 </script>
 </body>
 </html>
