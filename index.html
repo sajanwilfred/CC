@@ -73,7 +73,11 @@ const OWNER_HASH = "6765936e71ce52c1151b0c96aa40acf8fbd67f9aac20388c180285475f3d
 const REDIRECT = location.origin + location.pathname; // must be registered exactly in Entra
 
 const $ = id => document.getElementById(id);
-const log = m => { $("log").textContent += m + "\n"; };
+const log = m => {
+  $("log").textContent += m + "\n";
+  // sign-in problems must be visible even while the owner area is hidden
+  if (/error|fail|mismatch|could not/i.test(m) && !$("pub").hidden) $("pubmsg").textContent = m.slice(0, 400);
+};
 
 // ---- PKCE helpers ----
 function b64url(buf){
@@ -326,7 +330,7 @@ $("btnOut").onclick = () => { sessionStorage.removeItem("access_token"); session
 $("btnList").onclick = () => listFolder().catch(e => log("Error: " + e.message));
 $("btnBound").onclick = () => boundaryTest().catch(e => log("Error: " + e.message));
 $("btnTest").onclick = () => testWriteRead().catch(e => log("Error: " + e.message));
-log("Page version: v9 (adds camera probe in the owner area). Permission requested: " + SCOPES);
+log("Page version: v10 (camera probe; sign-in problems shown on the public page). Permission requested: " + SCOPES);
 // QR scans arrive as travan.co.in/1388 -> 404.html -> /#1388 (4-digit hex ID)
 (function(){
   const m = location.hash.match(/^#([0-9a-fA-F]{4})$/);
@@ -346,7 +350,7 @@ async function gate(){
   if (!token()) { show(false); return; }
   try {
     const r = await g("/me/drive/special/approot?$select=id");
-    if (!r.ok) throw new Error("HTTP " + r.status);
+    if (!r.ok) throw new Error("HTTP " + r.status + " " + (await r.text()).slice(0, 200));
     const acct = String((await r.json()).id).split("!")[0].toLowerCase();
     const h = await sha256hex(acct);
     if (h === OWNER_HASH) { show(true); return; }
