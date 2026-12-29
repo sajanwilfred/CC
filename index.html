@@ -186,7 +186,7 @@ $("btnOut").onclick = () => { sessionStorage.clear(); refreshStatus(); log("Sign
 $("btnList").onclick = () => listFolder().catch(e => log("Error: " + e.message));
 $("btnBound").onclick = () => boundaryTest().catch(e => log("Error: " + e.message));
 $("btnTest").onclick = () => testWriteRead().catch(e => log("Error: " + e.message));
-log("Page version: v5 (app folder only, with boundary test and probe). Permission requested: " + SCOPES);
+log("Page version: v6 (same as v5; update pushed from the Claude session through the GitHub connector). Permission requested: " + SCOPES);
 log("Redirect address this page will use:\n" + REDIRECT);
 handleRedirect().then(refreshStatus).catch(e => log("Error: " + e.message));
 </script>
