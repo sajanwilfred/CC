@@ -47,6 +47,19 @@
 
 <div id="log"></div>
 <div id="grid"></div>
+<hr>
+<h2 style="font-size:17px">Camera probe (focus, exposure, white balance)</h2>
+<p class="muted">Open this page on the phone and sign in. Tap Start camera, then each test, then Copy report and paste it into the chat. Nothing is saved or uploaded.</p>
+<select id="camSel" style="font-size:16px;padding:8px;width:100%;margin-bottom:6px"><option value="">Default rear camera</option></select>
+<button id="camStart">Start camera</button>
+<button id="camFocus">Test focus steps</button>
+<button id="camExp">Test exposure compensation</button>
+<button id="camWb">Test white balance</button>
+<button id="camPhoto">Test still capture</button>
+<button id="camStop">Stop</button>
+<button id="camCopy">Copy report</button>
+<video id="camVid" playsinline muted autoplay style="width:100%;max-height:45vh;background:#000;margin-top:8px"></video>
+<div id="clog" style="white-space:pre-wrap;background:#111;color:#8cf;padding:10px;border-radius:8px;font-size:12px;min-height:60px;margin-top:8px"></div>
 </div>
 
 <script>
@@ -196,6 +209,116 @@ async function boundaryTest(){
   log("--- end of test ---");
 }
 
+// ---- camera probe ----
+let camTrack = null, camStream = null;
+const clog = m => { $("clog").textContent += m + "\n"; };
+const J = o => JSON.stringify(o);
+const wait = ms => new Promise(r => setTimeout(r, ms));
+const WATCH = ["focusMode","focusDistance","exposureMode","exposureCompensation","exposureTime","iso","whiteBalanceMode","colorTemperature","zoom"];
+const pick = s => { const o = {}; WATCH.forEach(k => { if (s[k] !== undefined) o[k] = s[k]; }); return o; };
+async function camDevices(keep){
+  try {
+    const d = (await navigator.mediaDevices.enumerateDevices()).filter(x => x.kind === "videoinput");
+    const sel = $("camSel"); sel.innerHTML = "";
+    const o0 = document.createElement("option"); o0.value = ""; o0.textContent = "Default rear camera"; sel.appendChild(o0);
+    d.forEach((x, i) => { const o = document.createElement("option"); o.value = x.deviceId; o.textContent = x.label || ("Camera " + (i + 1)); sel.appendChild(o); });
+    sel.value = keep || "";
+    clog("Cameras seen (" + d.length + "): " + d.map(x => x.label || "unnamed").join(" | "));
+  } catch (e) { clog("enumerateDevices: " + e.message); }
+}
+function camStop(){
+  if (camStream) camStream.getTracks().forEach(t => t.stop());
+  camStream = null; camTrack = null; $("camVid").srcObject = null;
+}
+async function camStart(){
+  const keep = $("camSel").value;
+  camStop();
+  clog("--- camera probe ---");
+  clog("Browser: " + navigator.userAgent);
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){ clog("getUserMedia is not available here."); return; }
+  const sup = navigator.mediaDevices.getSupportedConstraints();
+  const keys = ["focusMode","focusDistance","exposureMode","exposureCompensation","exposureTime","iso","whiteBalanceMode","colorTemperature","brightness","contrast","saturation","sharpness","torch","zoom","pointsOfInterest"];
+  clog("Browser knows these constraints: " + keys.map(k => k + "=" + (sup[k] ? "yes" : "no")).join(", "));
+  const size = {width: {ideal: 4032}, height: {ideal: 3024}};
+  const v = keep ? Object.assign({deviceId: {exact: keep}}, size) : Object.assign({facingMode: {ideal: "environment"}}, size);
+  camStream = await navigator.mediaDevices.getUserMedia({video: v, audio: false});
+  camTrack = camStream.getVideoTracks()[0];
+  $("camVid").srcObject = camStream;
+  await camDevices(keep);
+  clog("Using: " + (camTrack.label || "unnamed camera"));
+  clog("Settings now: " + J(camTrack.getSettings()));
+  const caps = camTrack.getCapabilities ? camTrack.getCapabilities() : null;
+  clog("Capabilities reported: " + (caps ? J(caps) : "getCapabilities is not available"));
+}
+async function tryAdv(label, adv, key){
+  const before = camTrack.getSettings()[key];
+  try { await camTrack.applyConstraints({advanced: [adv]}); }
+  catch (e) { clog("REJECTED " + label + ": " + e.name + " " + e.message); return; }
+  await wait(900);
+  const after = camTrack.getSettings()[key];
+  const want = adv[key];
+  clog((after !== undefined && after !== before ? "CHANGED " : "NO CHANGE ") + label + ": asked " + J(want) + ", before " + J(before) + ", after " + J(after));
+}
+function needCam(){ if (!camTrack){ clog("Start the camera first."); return false; } return true; }
+function steps(c, n){ const a = []; for (let i = 0; i < n; i++) a.push(c.min + (c.max - c.min) * i / (n - 1)); return a; }
+async function testFocus(){
+  if (!needCam()) return;
+  const c = camTrack.getCapabilities ? camTrack.getCapabilities() : {};
+  clog("--- focus test --- modes offered: " + J(c.focusMode) + ", distance range: " + J(c.focusDistance));
+  if (!c.focusDistance || !c.focusMode || !c.focusMode.includes("manual")){ clog("Manual focus distance is NOT offered by this browser and camera."); return; }
+  await tryAdv("manual focus mode", {focusMode: "manual"}, "focusMode");
+  for (const d of steps(c.focusDistance, 5)) await tryAdv("focusDistance", {focusMode: "manual", focusDistance: Number(d.toFixed(4))}, "focusDistance");
+}
+async function testExposure(){
+  if (!needCam()) return;
+  const c = camTrack.getCapabilities ? camTrack.getCapabilities() : {};
+  clog("--- exposure test --- compensation: " + J(c.exposureCompensation) + ", modes: " + J(c.exposureMode) + ", time: " + J(c.exposureTime) + ", iso: " + J(c.iso));
+  if (c.exposureCompensation){
+    for (const v of [c.exposureCompensation.min, 0, c.exposureCompensation.max]) await tryAdv("exposureCompensation", {exposureCompensation: v}, "exposureCompensation");
+    await tryAdv("exposureCompensation back to 0", {exposureCompensation: 0}, "exposureCompensation");
+  } else clog("Exposure compensation is NOT offered.");
+  if (c.exposureMode && c.exposureMode.includes("manual") && c.exposureTime){
+    await tryAdv("manual exposure mode", {exposureMode: "manual"}, "exposureMode");
+    await tryAdv("exposureTime", {exposureMode: "manual", exposureTime: c.exposureTime.min + (c.exposureTime.max - c.exposureTime.min) / 4}, "exposureTime");
+  } else clog("Manual exposure time is NOT offered.");
+  if (c.iso) await tryAdv("iso", {iso: c.iso.min}, "iso"); else clog("ISO control is NOT offered.");
+}
+async function testWb(){
+  if (!needCam()) return;
+  const c = camTrack.getCapabilities ? camTrack.getCapabilities() : {};
+  clog("--- white balance test --- modes: " + J(c.whiteBalanceMode) + ", temperature: " + J(c.colorTemperature));
+  if (!c.whiteBalanceMode || !c.whiteBalanceMode.includes("manual") || !c.colorTemperature){ clog("Manual white balance is NOT offered."); return; }
+  await tryAdv("manual white balance mode", {whiteBalanceMode: "manual"}, "whiteBalanceMode");
+  for (const t of steps(c.colorTemperature, 3)) await tryAdv("colorTemperature", {whiteBalanceMode: "manual", colorTemperature: Math.round(t)}, "colorTemperature");
+}
+async function testPhoto(){
+  if (!needCam()) return;
+  clog("--- still capture test ---");
+  const vid = $("camVid");
+  clog("Live video frame size: " + vid.videoWidth + " x " + vid.videoHeight);
+  if (!window.ImageCapture){ clog("ImageCapture is NOT available: stills would come from the video frame at the size above."); return; }
+  try {
+    const ic = new ImageCapture(camTrack);
+    clog("Photo capabilities: " + J(await ic.getPhotoCapabilities()));
+    const b = await ic.takePhoto();
+    const bm = await createImageBitmap(b);
+    clog("takePhoto gave " + b.type + ", " + Math.round(b.size / 1024) + " KB, " + bm.width + " x " + bm.height + " (not saved)");
+  } catch (e) { clog("Still capture failed: " + e.name + " " + e.message); }
+}
+async function copyReport(){
+  const t = $("clog").textContent;
+  try { await navigator.clipboard.writeText(t); clog("Report copied."); }
+  catch (e) { const r = document.createRange(); r.selectNodeContents($("clog")); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); clog("Copy blocked: the report is selected, use Copy from the menu."); }
+}
+const camErr = e => clog("Error: " + e.name + " " + e.message);
+$("camStart").onclick = () => camStart().catch(camErr);
+$("camFocus").onclick = () => testFocus().catch(camErr);
+$("camExp").onclick = () => testExposure().catch(camErr);
+$("camWb").onclick = () => testWb().catch(camErr);
+$("camPhoto").onclick = () => testPhoto().catch(camErr);
+$("camStop").onclick = () => { camStop(); clog("Camera stopped."); };
+$("camCopy").onclick = () => copyReport();
+
 // ---- wiring ----
 $("btnIn").onclick = signIn;
 $("pubIn").onclick = signIn;
@@ -203,7 +326,7 @@ $("btnOut").onclick = () => { sessionStorage.removeItem("access_token"); session
 $("btnList").onclick = () => listFolder().catch(e => log("Error: " + e.message));
 $("btnBound").onclick = () => boundaryTest().catch(e => log("Error: " + e.message));
 $("btnTest").onclick = () => testWriteRead().catch(e => log("Error: " + e.message));
-log("Page version: v8 (public under-construction page; owner area opens only for the owner's account). Permission requested: " + SCOPES);
+log("Page version: v9 (adds camera probe in the owner area). Permission requested: " + SCOPES);
 // QR scans arrive as travan.co.in/1388 -> 404.html -> /#1388 (4-digit hex ID)
 (function(){
   const m = location.hash.match(/^#([0-9a-fA-F]{4})$/);
