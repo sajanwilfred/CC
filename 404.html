@@ -1,0 +1,7 @@
+<!doctype html><meta charset="utf-8"><title>Redirecting</title>
+<script>
+// travan.co.in/1388 -> travan.co.in/#1388 (GitHub Pages serves this file for unknown paths)
+var p = location.pathname.replace(/^\/+|\/+$/g, "");
+location.replace(/^[0-9a-fA-F]{4}$/.test(p) ? "/#" + p : "/");
+</script>
+<noscript>Open <a href="/">travan.co.in</a></noscript>
